@@ -43,7 +43,7 @@ class TestSiteFuelDispensedSummary(FrappeTestCase):
 		self.assertEqual(len([c for c in columns if c["fieldname"].startswith("d_")]), 31)
 		self.assertEqual(row[day_field("2026-10-02")], 150, "two fills on one day are added together")
 		self.assertEqual(row[day_field("2026-10-05")], 80)
-		self.assertNotIn(day_field("2026-10-03"), row, "a day with no fill stays blank, not 0")
+		self.assertIsNone(row[day_field("2026-10-03")], "a day with no fill stays blank, not 0")
 		self.assertEqual(row.total_litres, 230)
 		self.assertEqual(row.fills, 3)
 
@@ -92,6 +92,31 @@ class TestSiteFuelDispensedSummary(FrappeTestCase):
 		self.assertEqual(row.expected_litres, 50)  # 10 h at the 5 L/h baseline
 		self.assertEqual(row.variance, 50)
 		self.assertEqual(row.status, "High Alert")
+
+	def test_total_row_covers_every_column(self):
+		"""Frappe's server-side total (Export) used to drop most columns."""
+		from frappe.desk.query_report import run as run_report
+
+		site = ensure_site("TEST-FT-SDS-SITE4")
+		tanker = make_tanker("TEST-FT-SDS-T4", site=site).name
+		supply(tanker, 5000, date="2026-10-01", posting_time="06:00:00")
+		truck = stationed(make_resource("TEST-FT-SDS-TRK4", "Truck", reading=1000).name, site)
+		stationed(make_resource("TEST-FT-SDS-TRK4B", "Truck", reading=1000).name, site)  # idle
+
+		dispense(tanker, truck, 100, odometer_km=1100, date="2026-10-02", posting_time="08:00:00")
+		dispense(tanker, truck, 60, odometer_km=1200, date="2026-10-30", posting_time="08:00:00")
+
+		result = run_report(
+			"Site Fuel Dispensed Summary", filters={"from_date": FROM, "to_date": TO, "site": site}
+		)
+		fieldnames = [c["fieldname"] for c in result["columns"]]
+		total = dict(zip(fieldnames, result["result"][-1], strict=True))
+
+		self.assertEqual(total["reg_no"], "Total")
+		self.assertEqual(total[day_field("2026-10-02")], 100)
+		self.assertEqual(total[day_field("2026-10-30")], 60, "a late day column is totalled")
+		self.assertEqual(total["total_litres"], 160)
+		self.assertEqual(total["fills"], 2)
 
 	def test_refuses_a_period_too_long_to_lay_out_by_day(self):
 		with self.assertRaises(frappe.ValidationError):

@@ -58,7 +58,17 @@ def execute(filters=None):
 	filters.from_date, filters.to_date = from_date, to_date
 
 	days = [add_days(from_date, i) for i in range(date_diff(to_date, from_date) + 1)]
-	return get_columns(days), get_data(filters, days), get_message(filters)
+	columns = get_columns(days)
+	data = get_data(filters, days)
+	# Every row must carry every column, even as None. Frappe's server-side
+	# total row (used by Export and prepared reports) skips column i of a row
+	# when i >= len(row), and len() of a dict row is its number of keys: a
+	# row missing its idle days left everything past the first few days,
+	# Total Dispensed included, out of the total.
+	for row in data:
+		for column in columns:
+			row.setdefault(column["fieldname"], None)
+	return columns, data, get_message(filters)
 
 
 def day_field(day):
